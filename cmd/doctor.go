@@ -42,8 +42,8 @@ func (a *App) newDoctorCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := cli.AuthTest(a.context(), a.runtimeCfg.VaultID); err != nil {
-					return mapAPIError(err)
+				if err := a.checkAuth(cli); err != nil {
+					return err
 				}
 				result.AuthOK = true
 			}

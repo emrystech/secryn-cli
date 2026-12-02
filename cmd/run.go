@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -39,8 +40,9 @@ same name, including names such as PATH. --preserve-env keeps variables that
 are already set (even when empty) and uses the vault only for names that are
 missing.
 
-SECRYN_ACCESS_KEY is removed from the child environment so the CLI credential
-is not exposed. --inherit-access-key keeps it.
+SECRYN_ACCESS_KEY is removed from the child environment unless
+--inherit-access-key is set. The E2EE identity and passphrase file settings
+are also removed from the child environment.
 
 The command is not started if the vault cannot be read, authentication fails,
 or a secret named by --only is missing. Secret names that are not valid
@@ -89,7 +91,7 @@ func (a *App) runCommand(cmd *cobra.Command, args []string, only []string, prese
 	if err != nil {
 		return err
 	}
-	values, err := a.loadSecretValues(a.context(), cli)
+	values, err := a.loadSecretValues(a.context(), cli, filter)
 	if err != nil {
 		return err
 	}
@@ -124,7 +126,18 @@ func osEnviron(a *App) []string {
 	return nil
 }
 
-func (a *App) loadSecretValues(ctx context.Context, cli *client.Client) (map[string]string, error) {
+func (a *App) loadSecretValues(ctx context.Context, cli *client.Client, filter []string) (map[string]string, error) {
+	if a.identityPath() != "" {
+		secrets, err := a.encryptedSecrets(ctx, cli, filter, true)
+		if err != nil {
+			return nil, err
+		}
+		values := make(map[string]string, len(secrets))
+		for _, secret := range secrets {
+			values[secret.Name] = secret.Value
+		}
+		return values, nil
+	}
 	secrets, err := cli.ListSecrets(ctx, a.runtimeCfg.VaultID)
 	if err != nil {
 		return nil, mapAPIError(err)
@@ -200,7 +213,11 @@ func buildChildEnv(base []string, secrets map[string]string, filter []string, pr
 		if !ok || key == "" {
 			continue
 		}
-		if !inheritAccessKey && key == "SECRYN_ACCESS_KEY" {
+		credentialKey := key
+		if runtime.GOOS == "windows" {
+			credentialKey = strings.ToUpper(key)
+		}
+		if credentialKey == identityEnv || credentialKey == passphraseFileEnv || (!inheritAccessKey && credentialKey == "SECRYN_ACCESS_KEY") {
 			continue
 		}
 		if _, exists := index[key]; exists {
