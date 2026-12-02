@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	MaxValue    = 128 * 1024
 	maxDocument = 900_000
 	maxDevices  = 32
 	maxSecrets  = 4096
@@ -69,33 +68,6 @@ func verifySnapshot(envelope *client.E2EEEnvelope, id, pinnedOwner string) (*Sna
 	return &s, nil
 }
 
-func signSnapshot(s *Snapshot, ownerSeed string) (client.E2EEEnvelope, error) {
-	var envelope client.E2EEEnvelope
-	if ownerSeed == "" {
-		return envelope, fmt.Errorf("this operation requires the vault owner identity")
-	}
-	seed, err := decode(ownerSeed, ed25519.SeedSize)
-	if err != nil {
-		return envelope, err
-	}
-	defer clear(seed)
-	key := ed25519.NewKeyFromSeed(seed)
-	defer clear(key)
-	if s.Owner != encoding.EncodeToString(key.Public().(ed25519.PublicKey)) {
-		return envelope, fmt.Errorf("owner signing key does not match this vault")
-	}
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return envelope, err
-	}
-	if encoding.EncodedLen(len(raw)) > maxDocument {
-		return envelope, fmt.Errorf("encrypted vault exceeds the snapshot size limit")
-	}
-	envelope.Document = encoding.EncodeToString(raw)
-	envelope.Signature = encoding.EncodeToString(ed25519.Sign(key, append([]byte(snapshotDomain), raw...)))
-	return envelope, nil
-}
-
 func (r record) aad(vaultID string, epoch int64, field string) string {
 	return fmt.Sprintf("secryn/e2ee/secret/1\x00%s\x00%s\x00%d\x00%d\x00%s", vaultID, r.ID, r.Revision, epoch, field)
 }
@@ -103,35 +75,6 @@ func (r record) aad(vaultID string, epoch int64, field string) string {
 func validName(name string) bool {
 	return utf8.ValidString(name) && name != "" && strings.TrimSpace(name) == name &&
 		!strings.ContainsRune(name, 0) && utf8.RuneCountInString(name) <= 255
-}
-
-func encryptRecord(s *Snapshot, vaultKey []byte, id, name string, value []byte) (record, error) {
-	r := record{ID: id, Revision: s.Sequence}
-	if !validName(name) || !utf8.Valid(value) || len(value) == 0 || len(value) > MaxValue {
-		return r, fmt.Errorf("use a valid secret name and 1–131072 UTF-8 bytes for the value")
-	}
-	if r.ID == "" {
-		randomID, err := randomBytes(16)
-		if err != nil {
-			return r, err
-		}
-		r.ID = encoding.EncodeToString(randomID)
-	}
-	key, err := randomBytes(32)
-	if err != nil {
-		return r, err
-	}
-	defer clear(key)
-	r.WrappedKey, err = seal(vaultKey, key, r.aad(s.VaultID, s.Epoch, "key"))
-	if err != nil {
-		return r, err
-	}
-	r.Name, err = seal(key, []byte(name), r.aad(s.VaultID, 0, "name"))
-	if err != nil {
-		return r, err
-	}
-	r.Value, err = seal(key, value, r.aad(s.VaultID, 0, "value"))
-	return r, err
 }
 
 func selectSecrets(s *Snapshot, vaultKey []byte, names []string, values bool) ([]client.Secret, error) {

@@ -11,8 +11,9 @@ import (
 
 func (a *App) newSecretCommand() *cobra.Command {
 	secretCmd := &cobra.Command{
-		Use:   "secret",
-		Short: "Manage secrets",
+		Use: "secret", Short: "Read vault secrets",
+		Annotations: map[string]string{skipConfigAnnotation: "true"},
+		RunE:        readOnlyVaultHelp,
 	}
 
 	var namesOnly bool
@@ -107,6 +108,5 @@ func (a *App) newSecretCommand() *cobra.Command {
 	}
 
 	secretCmd.AddCommand(listCmd, getCmd)
-	secretCmd.AddCommand(a.newEncryptedSecretCommands()...)
 	return secretCmd
 }

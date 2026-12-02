@@ -3,7 +3,6 @@ package e2ee
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -52,14 +51,6 @@ func identityFingerprint(encoded string) (string, error) {
 	return fingerprint(raw), nil
 }
 
-func newOwner() (string, string, error) {
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return "", "", err
-	}
-	return encoding.EncodeToString(public), encoding.EncodeToString(private.Seed()), nil
-}
-
 func newDevice() (string, error) {
 	_, private, err := deviceKEM.GenerateKeyPair()
 	if err != nil {
@@ -80,30 +71,6 @@ func devicePublic(private string) (string, error) {
 	}
 	public, err := key.Public().MarshalBinary()
 	return encoding.EncodeToString(public), err
-}
-
-func wrapForDevice(s *Snapshot, recipient string, vaultKey []byte) (Device, error) {
-	device := Device{Key: recipient}
-	raw, err := decode(recipient, 32)
-	if err != nil {
-		return device, err
-	}
-	key, err := deviceKEM.UnmarshalBinaryPublicKey(raw)
-	if err != nil {
-		return device, err
-	}
-	sender, err := deviceSuite.NewSender(key, []byte("secryn/e2ee/device/1"))
-	if err != nil {
-		return device, err
-	}
-	encapsulated, sealer, err := sender.Setup(rand.Reader)
-	if err != nil {
-		return device, err
-	}
-	wrapped, err := sealer.Seal(vaultKey, deviceAAD(s, recipient))
-	device.Encapsulated = encoding.EncodeToString(encapsulated)
-	device.Wrapped = encoding.EncodeToString(wrapped)
-	return device, err
 }
 
 func openDevice(s *Snapshot, device Device, private string) ([]byte, error) {

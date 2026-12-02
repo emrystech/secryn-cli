@@ -3,12 +3,17 @@ package e2ee
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/secryn/secryn-cli/internal/client"
 )
@@ -90,24 +95,6 @@ func TestPinnedDeviceRejectsRollbackAndFork(t *testing.T) {
 	}
 }
 
-func TestVaultKeyRotationKeepsRecordsReadableForRemainingDevice(t *testing.T) {
-	oldKey := bytes.Repeat([]byte{1}, 32)
-	newKey := bytes.Repeat([]byte{2}, 32)
-	old := &Snapshot{VaultID: "vault", Epoch: 1, Sequence: 1}
-	next := &Snapshot{VaultID: "vault", Epoch: 2, Sequence: 2}
-	r, err := encryptRecord(old, oldKey, "", "TEST_NAME", []byte("test value"))
-	must(t, err)
-	must(t, rewrapRecord(old, next, &r, oldKey, newKey))
-	if _, err := decryptRecord(next, oldKey, r, nil, true); err == nil {
-		t.Fatal("retired key can open a secret key from the new epoch")
-	}
-	entry, err := decryptRecord(next, newKey, r, nil, true)
-	must(t, err)
-	if entry.Name != "TEST_NAME" || entry.Value != "test value" {
-		t.Fatalf("rotation changed the selected record: %+v", entry)
-	}
-}
-
 func TestEncryptedIdentityRecoveryRequiresItsPassphrase(t *testing.T) {
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("unexpected network request")
@@ -145,4 +132,94 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+const MaxValue = 128 * 1024
+
+func newOwner() (string, string, error) {
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return encoding.EncodeToString(public), encoding.EncodeToString(private.Seed()), nil
+}
+
+func wrapForDevice(s *Snapshot, recipient string, vaultKey []byte) (Device, error) {
+	device := Device{Key: recipient}
+	raw, err := decode(recipient, 32)
+	if err != nil {
+		return device, err
+	}
+	key, err := deviceKEM.UnmarshalBinaryPublicKey(raw)
+	if err != nil {
+		return device, err
+	}
+	sender, err := deviceSuite.NewSender(key, []byte("secryn/e2ee/device/1"))
+	if err != nil {
+		return device, err
+	}
+	encapsulated, sealer, err := sender.Setup(rand.Reader)
+	if err != nil {
+		return device, err
+	}
+	wrapped, err := sealer.Seal(vaultKey, deviceAAD(s, recipient))
+	device.Encapsulated = encoding.EncodeToString(encapsulated)
+	device.Wrapped = encoding.EncodeToString(wrapped)
+	return device, err
+}
+
+func signSnapshot(s *Snapshot, ownerSeed string) (client.E2EEEnvelope, error) {
+	var envelope client.E2EEEnvelope
+	if ownerSeed == "" {
+		return envelope, fmt.Errorf("this operation requires the vault owner identity")
+	}
+	seed, err := decode(ownerSeed, ed25519.SeedSize)
+	if err != nil {
+		return envelope, err
+	}
+	defer clear(seed)
+	key := ed25519.NewKeyFromSeed(seed)
+	defer clear(key)
+	if s.Owner != encoding.EncodeToString(key.Public().(ed25519.PublicKey)) {
+		return envelope, fmt.Errorf("owner signing key does not match this vault")
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return envelope, err
+	}
+	if encoding.EncodedLen(len(raw)) > maxDocument {
+		return envelope, fmt.Errorf("encrypted vault exceeds the snapshot size limit")
+	}
+	envelope.Document = encoding.EncodeToString(raw)
+	envelope.Signature = encoding.EncodeToString(ed25519.Sign(key, append([]byte(snapshotDomain), raw...)))
+	return envelope, nil
+}
+
+func encryptRecord(s *Snapshot, vaultKey []byte, id, name string, value []byte) (record, error) {
+	r := record{ID: id, Revision: s.Sequence}
+	if !validName(name) || !utf8.Valid(value) || len(value) == 0 || len(value) > MaxValue {
+		return r, fmt.Errorf("use a valid secret name and 1–131072 UTF-8 bytes for the value")
+	}
+	if r.ID == "" {
+		randomID, err := randomBytes(16)
+		if err != nil {
+			return r, err
+		}
+		r.ID = encoding.EncodeToString(randomID)
+	}
+	key, err := randomBytes(32)
+	if err != nil {
+		return r, err
+	}
+	defer clear(key)
+	r.WrappedKey, err = seal(vaultKey, key, r.aad(s.VaultID, s.Epoch, "key"))
+	if err != nil {
+		return r, err
+	}
+	r.Name, err = seal(key, []byte(name), r.aad(s.VaultID, 0, "name"))
+	if err != nil {
+		return r, err
+	}
+	r.Value, err = seal(key, value, r.aad(s.VaultID, 0, "value"))
+	return r, err
 }

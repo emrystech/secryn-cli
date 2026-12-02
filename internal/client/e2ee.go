@@ -23,7 +23,7 @@ type E2EEState struct {
 
 func (c *Client) E2EEState(ctx context.Context, vault string) (E2EEState, error) {
 	var state E2EEState
-	data, err := c.e2eeRequest(ctx, vault, http.MethodGet, nil)
+	data, err := c.getE2EEState(ctx, vault)
 	if err != nil {
 		return state, err
 	}
@@ -31,16 +31,7 @@ func (c *Client) E2EEState(ctx context.Context, vault string) (E2EEState, error)
 	return state, err
 }
 
-func (c *Client) PutE2EEState(ctx context.Context, vault string, signed E2EEEnvelope) error {
-	payload, err := json.Marshal(signed)
-	if err != nil {
-		return err
-	}
-	_, err = c.e2eeRequest(ctx, vault, http.MethodPut, payload)
-	return err
-}
-
-func (c *Client) e2eeRequest(ctx context.Context, vault, method string, payload []byte) ([]byte, error) {
+func (c *Client) getE2EEState(ctx context.Context, vault string) ([]byte, error) {
 	if c.baseURL.User != nil || c.baseURL.RawQuery != "" || c.baseURL.Fragment != "" {
 		return nil, fmt.Errorf("E2EE API URL cannot contain credentials, query parameters, or a fragment")
 	}
@@ -62,5 +53,5 @@ func (c *Client) e2eeRequest(ctx context.Context, vault, method string, payload 
 		httpClient.Timeout = 30 * time.Second
 	}
 	secured.httpClient = &httpClient
-	return secured.do(ctx, method, "/v2/vaults/"+url.PathEscape(vault)+"/e2ee", payload)
+	return secured.do(ctx, http.MethodGet, "/v2/vaults/"+url.PathEscape(vault)+"/e2ee", nil)
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"runtime"
 	"strings"
@@ -110,23 +109,22 @@ func e2eeError(err error) error {
 	return &CLIError{Code: exitGeneric, ErrorCode: "e2ee_error", Message: err.Error(), Cause: err}
 }
 
+func readOnlyVaultHelp(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return usageError(fmt.Sprintf("unknown command %q. Manage vaults, secrets, and device access in the Secryn web app.", args[0]))
+	}
+	return cmd.Help()
+}
+
 func (a *App) newE2EECommand() *cobra.Command {
-	group := &cobra.Command{Use: "e2ee", Short: "Initialize and manage an end-to-end encrypted vault"}
+	group := &cobra.Command{
+		Use: "e2ee", Short: "Request read access to an encrypted vault",
+		Annotations: map[string]string{skipConfigAnnotation: "true"},
+		RunE:        readOnlyVaultHelp,
+	}
 	group.AddCommand(
 		&cobra.Command{
-			Use: "init", Short: "Create the owner identity and initialize the vault", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return a.withE2EE(true, func(v *e2ee.Vault, pass []byte) error {
-					info, err := v.Init(cmd.Context(), pass)
-					if err != nil {
-						return err
-					}
-					return output.JSON(a.stdout, info)
-				})
-			},
-		},
-		&cobra.Command{
-			Use: "request <owner-fingerprint>", Short: "Generate a public device enrollment request", Args: cobra.ExactArgs(1),
+			Use: "request <owner-fingerprint>", Short: "Create a local enrollment request for approval in the web app", Args: cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return a.withE2EE(true, func(v *e2ee.Vault, pass []byte) error {
 					request, err := v.Request(cmd.Context(), pass, strings.ToLower(args[0]))
@@ -142,84 +140,6 @@ func (a *App) newE2EECommand() *cobra.Command {
 				})
 			},
 		},
-		&cobra.Command{
-			Use: "grant <request-file> <device-fingerprint>", Short: "Give a verified device read access", Args: cobra.ExactArgs(2),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				request, err := e2ee.ReadDeviceRequest(args[0])
-				if err != nil {
-					return e2eeError(err)
-				}
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					return v.Grant(cmd.Context(), pass, request, strings.ToLower(args[1]))
-				})
-			},
-		},
-		&cobra.Command{
-			Use: "devices", Short: "List enrolled device fingerprints", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					devices, err := v.Devices(cmd.Context(), pass)
-					if err != nil {
-						return err
-					}
-					if a.flags.JSON {
-						return output.JSON(a.stdout, devices)
-					}
-					for _, device := range devices {
-						label := ""
-						if device.Current {
-							label = " (current device)"
-						}
-						if _, err := fmt.Fprintln(a.stdout, device.Fingerprint+label); err != nil {
-							return err
-						}
-					}
-					return nil
-				})
-			},
-		},
-		&cobra.Command{
-			Use: "rotate", Short: "Rotate the vault key for enrolled devices", Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					return v.Rotate(cmd.Context(), pass)
-				})
-			},
-		},
-		&cobra.Command{
-			Use: "revoke <device-fingerprint>", Short: "Revoke a device and rotate the vault key", Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					return v.Revoke(cmd.Context(), pass, strings.ToLower(args[0]))
-				})
-			},
-		},
 	)
 	return group
-}
-
-func (a *App) newEncryptedSecretCommands() []*cobra.Command {
-	return []*cobra.Command{
-		{
-			Use: "set <name>", Short: "Write an encrypted secret from standard input", Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					value, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), e2ee.MaxValue+1))
-					if err != nil {
-						return err
-					}
-					defer clear(value)
-					return v.Set(cmd.Context(), pass, args[0], value)
-				})
-			},
-		},
-		{
-			Use: "delete <name>", Short: "Delete a secret from an end-to-end encrypted vault", Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return a.withE2EE(false, func(v *e2ee.Vault, pass []byte) error {
-					return v.Delete(cmd.Context(), pass, args[0])
-				})
-			},
-		},
-	}
 }

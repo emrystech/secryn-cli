@@ -20,6 +20,9 @@ func TestE2EEClientRequiresHTTPSAndRejectsRedirects(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.ContentLength != 0 {
+			t.Errorf("encrypted vault fetch sent %s with length %d", r.Method, r.ContentLength)
+		}
 		if r.URL.Path != "/api/v2/vaults/vault/e2ee" {
 			t.Errorf("followed redirect to %s", r.URL.Path)
 			w.WriteHeader(http.StatusOK)

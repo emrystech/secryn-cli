@@ -103,31 +103,24 @@ secryn run -- npm run deploy
 
 See [docs.secryn.io](https://docs.secryn.io) for detail.
 
-## End-to-end encrypted vaults
+## Read from an end-to-end encrypted vault
 
-Use the Rust server to provision a fresh vault with `vault:create --e2ee`. Configure the CLI's base URL, vault URI or ID, and bearer token as usual. The Go CLI uses an encrypted identity file to unlock these vaults.
+Create and manage the vault in the Secryn web app. The CLI can list and fetch secrets from approved encrypted vaults, export them, or pass selected values to a command.
+
+1. Ask the vault owner for the vault URI or ID and read access token. Verify the owner fingerprint displayed on their encrypted vault page over a trusted channel.
+2. Configure the API base URL (for example, `https://secryn.example.com/api`), vault ID, and token as usual. Set `SECRYN_E2EE_IDENTITY` to a new local file in a private, writable directory.
+3. Run `secryn e2ee request OWNER_FINGERPRINT > request.json`. This creates a local encrypted device identity and prints the public device fingerprint. Give the owner the request file and verify that fingerprint with them over a trusted channel.
+4. The owner approves the device in the web app using the request and its fingerprint. Run `secryn auth test` to confirm access.
 
 ```bash
-export SECRYN_E2EE_IDENTITY="$HOME/.config/secryn/deployment-owner.identity"
-secryn e2ee init
-secryn secret set DB_PASSWORD < /path/to/password-file
 secryn secret list --names-only
+secryn secret get DB_PASSWORD
 secryn run --only DB_PASSWORD -- ./deploy.sh
 ```
 
-The CLI prompts for the identity passphrase. For noninteractive use, set `SECRYN_E2EE_PASSPHRASE_FILE` to an owner-only file supplied by your secret manager. Keep this file separate from the identity and place the identity in a private, writable directory for its lock and checkpoint. `--identity` overrides `SECRYN_E2EE_IDENTITY`. `secret get` and `env pull` print decrypted secrets to standard output. `run --only` opens only the selected values and removes the E2EE identity settings from the child's environment.
+The CLI prompts for the identity passphrase. For noninteractive use, set `SECRYN_E2EE_PASSPHRASE_FILE` to an owner-only file supplied by your secret manager. Keep it separate from the device identity. `--identity` overrides `SECRYN_E2EE_IDENTITY`.
 
-### Enroll and revoke a device
-
-1. The owner shares the full owner fingerprint printed by `e2ee init` over a trusted channel.
-2. On the new device, configure the same vault and bearer token, set `SECRYN_E2EE_IDENTITY` to a new local file, and run `secryn e2ee request OWNER_FINGERPRINT > request.json`. Send the public request file to the owner and verify the printed device fingerprint over a trusted channel.
-3. Using the owner identity, run `secryn e2ee grant request.json DEVICE_FINGERPRINT`. The new device can then read the vault. Writing or deleting secrets and managing access require the owner identity.
-
-Use `secryn e2ee devices` to list fingerprints. `secryn e2ee revoke DEVICE_FINGERPRINT` removes a device and rotates the vault key. `secryn e2ee rotate` rotates the key for all enrolled devices. Rotate the underlying service credentials when revoking a device that could have copied them. Every enrolled device can read all vault secrets. `run --only` limits which values the command receives.
-
-### Back up the owner identity
-
-Keep offline copies of the owner identity and its adjacent `.checkpoint` file. Store the passphrase separately. To recover, restore those files locally and use them with the corresponding Rust backup and vault bearer token. The CLI refuses snapshots older than the device's last saved checkpoint. An identity backup without its checkpoint can verify the owner's signature but cannot establish how recent the first restored snapshot is. Losing the owner identity and its backups prevents adding devices or changing the vault. The server cannot recover the identity passphrase or decrypt secrets.
+Every approved device can read all vault secrets. `run --only` decrypts only the selected values and strips the identity and passphrase file settings from the child’s environment. `secret get` and `env pull` print decrypted secrets to standard output. Use the web app for secret and vault changes, device revocation, and key rotation.
 
 ## CI/CD usage
 
