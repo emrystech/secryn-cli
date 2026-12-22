@@ -118,7 +118,9 @@ secryn secret get DB_PASSWORD
 secryn run --only DB_PASSWORD -- ./deploy.sh
 ```
 
-The CLI prompts for the identity passphrase. For noninteractive use, set `SECRYN_E2EE_PASSPHRASE_FILE` to an owner-only file supplied by your secret manager. Keep it separate from the device identity. `--identity` overrides `SECRYN_E2EE_IDENTITY`.
+The CLI prompts for the device passphrase on first use and remembers it after a successful command. It stores an encrypted `.passphrase-cache` file next to the device identity and keeps the encryption key in the OS credential store. The store must be available and unlocked. The CLI can remember a device using macOS Keychain, Windows Credential Manager, or Linux Secret Service.
+
+Run `secryn e2ee forget-passphrase` with the same identity path to remove the remembered passphrase. Set `SECRYN_E2EE_NO_PASSPHRASE_CACHE=1` to prompt on every command. For headless automation, set `SECRYN_E2EE_PASSPHRASE_FILE` to an owner-only file supplied by your secret manager. An explicit passphrase file takes precedence and is kept separate from the automatic cache. `--identity` overrides `SECRYN_E2EE_IDENTITY`.
 
 Every approved device can read all vault secrets. `run --only` decrypts only the selected values and strips the identity and passphrase file settings from the child’s environment. `secret get` and `env pull` print decrypted secrets to standard output. Use the web app for secret and vault changes, device revocation, and key rotation.
 
