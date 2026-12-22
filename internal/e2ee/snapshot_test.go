@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/secryn/secryn-cli/internal/client"
@@ -92,6 +94,88 @@ func TestPinnedDeviceRejectsRollbackAndFork(t *testing.T) {
 	must(t, err)
 	if err := v.observe(s, &old); err == nil {
 		t.Fatal("accepted a snapshot older than the saved checkpoint")
+	}
+}
+
+func TestReadBrowserVaultAfterSnapshotFormatChanges(t *testing.T) {
+	const vaultID = "vault"
+	owner, seed, err := newOwner()
+	must(t, err)
+	ownerDevice, err := newDevice()
+	must(t, err)
+	ownerPublic, err := devicePublic(ownerDevice)
+	must(t, err)
+	vaultKey, err := randomBytes(32)
+	must(t, err)
+	snapshot := &Snapshot{Version: 1, VaultID: vaultID, Sequence: 1, Epoch: 1, Owner: owner, Secrets: []record{}}
+	device, err := wrapForDevice(snapshot, ownerPublic, vaultKey)
+	must(t, err)
+	snapshot.Devices = []Device{device}
+	var current atomic.Pointer[client.E2EEEnvelope]
+	publish := func() {
+		signed, err := signSnapshot(snapshot, seed)
+		must(t, err)
+		current.Store(&signed)
+	}
+	publish()
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(client.E2EEState{VaultID: vaultID, Snapshot: current.Load()})
+	}))
+	defer host.Close()
+	api, err := client.New(host.URL, "fixture-access-key", host.Client())
+	must(t, err)
+	vault := NewVault(api, snapshot.VaultID, filepath.Join(t.TempDir(), "device.json"))
+	passphrase := []byte("disposable test passphrase")
+	ownerFingerprint, err := identityFingerprint(owner)
+	must(t, err)
+	ctx := context.Background()
+	request, err := vault.Request(ctx, passphrase, ownerFingerprint)
+	must(t, err)
+	approved, err := wrapForDevice(snapshot, request.Key, vaultKey)
+	must(t, err)
+	snapshot.Devices = append(snapshot.Devices, approved)
+	snapshot.Version, snapshot.Sequence = 2, 2
+	now := time.Now().UTC()
+	for _, fixture := range []struct {
+		name, metadata string
+	}{
+		{"ACTIVE_FIXTURE", `{"enabled":true,"not_before":null,"expires_at":null}`},
+		{"DISABLED_FIXTURE", `{"enabled":false}`},
+		{"SCHEDULED_FIXTURE", fmt.Sprintf(`{"enabled":true,"not_before":%q}`, now.Add(time.Hour).Format(time.RFC3339))},
+		{"EXPIRED_FIXTURE", fmt.Sprintf(`{"enabled":true,"expires_at":%q}`, now.Add(-time.Hour).Format(time.RFC3339))},
+	} {
+		r, err := encryptRecord(snapshot, vaultKey, "", fixture.name, []byte("synthetic fixture value"))
+		must(t, err)
+		key, err := open(vaultKey, r.WrappedKey, r.aad(snapshot.VaultID, snapshot.Epoch, "key"))
+		must(t, err)
+		r.Metadata, err = seal(key, []byte(fixture.metadata), r.aad(snapshot.VaultID, 0, "metadata"))
+		clear(key)
+		must(t, err)
+		snapshot.Secrets = append(snapshot.Secrets, r)
+	}
+	for _, version := range []int{2, 3} {
+		snapshot.Version, snapshot.Sequence = version, int64(version)
+		if version == 3 {
+			// The secret reader leaves other resource types in the signed snapshot opaque.
+			snapshot.Keys = []json.RawMessage{json.RawMessage(`{"id":"ignored-key-fixture"}`)}
+		}
+		publish()
+		entries, err := vault.Read(ctx, passphrase, nil, false)
+		must(t, err)
+		if len(entries) != 1 || entries[0].Name != "ACTIVE_FIXTURE" || entries[0].Value != "" {
+			t.Fatalf("format %d did not list exactly the active secret name", version)
+		}
+		entries, err = vault.Read(ctx, passphrase, []string{"ACTIVE_FIXTURE", "DISABLED_FIXTURE"}, true)
+		must(t, err)
+		if len(entries) != 1 || entries[0].Name != "ACTIVE_FIXTURE" || entries[0].Value != "synthetic fixture value" {
+			t.Fatalf("format %d did not return exactly the active secret value", version)
+		}
+	}
+	snapshot.Version, snapshot.Sequence = 4, 4
+	publish()
+	if _, err := vault.Read(ctx, passphrase, nil, false); err == nil || !strings.Contains(err.Error(), "format 4 is unsupported") {
+		t.Fatalf("unrecognized format returned %v", err)
 	}
 }
 
