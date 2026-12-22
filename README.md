@@ -103,6 +103,25 @@ secryn run -- npm run deploy
 
 See [docs.secryn.io](https://docs.secryn.io) for detail.
 
+## Read from an end-to-end encrypted vault
+
+Create and manage the vault in the Secryn web app. The CLI can list and fetch secrets from approved encrypted vaults, export them, or pass selected values to a command.
+
+1. Ask the vault owner for the vault URI or ID and read access token. Verify the owner fingerprint displayed on their encrypted vault page over a trusted channel.
+2. Configure the API base URL (for example, `https://secryn.example.com/api`), vault ID, and token as usual. Set `SECRYN_E2EE_IDENTITY` to a new local file in a private, writable directory.
+3. Run `secryn e2ee request OWNER_FINGERPRINT > request.json`. This creates a local encrypted device identity and prints the public device fingerprint. Give the owner the request file and verify that fingerprint with them over a trusted channel.
+4. The owner approves the device in the web app using the request and its fingerprint. Run `secryn auth test` to confirm access.
+
+```bash
+secryn secret list --names-only
+secryn secret get DB_PASSWORD
+secryn run --only DB_PASSWORD -- ./deploy.sh
+```
+
+The CLI prompts for the identity passphrase. For noninteractive use, set `SECRYN_E2EE_PASSPHRASE_FILE` to an owner-only file supplied by your secret manager. Keep it separate from the device identity. `--identity` overrides `SECRYN_E2EE_IDENTITY`.
+
+Every approved device can read all vault secrets. `run --only` decrypts only the selected values and strips the identity and passphrase file settings from the child’s environment. `secret get` and `env pull` print decrypted secrets to standard output. Use the web app for secret and vault changes, device revocation, and key rotation.
+
 ## CI/CD usage
 
 ```yaml

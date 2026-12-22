@@ -22,6 +22,7 @@ type rootFlags struct {
 	BaseURL    string
 	VaultID    string
 	AccessKey  string
+	Identity   string
 	JSON       bool
 }
 
@@ -120,11 +121,13 @@ func (a *App) newRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&a.flags.BaseURL, "base-url", "", "Secryn API base URL")
 	root.PersistentFlags().StringVar(&a.flags.VaultID, "vault-id", "", "Vault ID")
 	root.PersistentFlags().StringVar(&a.flags.AccessKey, "access-key", "", "Vault access key (Bearer token)")
+	root.PersistentFlags().StringVar(&a.flags.Identity, "identity", "", "Path to a local E2EE vault identity")
 	root.PersistentFlags().BoolVar(&a.flags.JSON, "json", false, "Output JSON")
 
 	root.AddCommand(
 		a.newConfigCommand(),
 		a.newSecretCommand(),
+		a.newE2EECommand(),
 		a.newEnvCommand(),
 		a.newRunCommand(),
 		a.newKeyCommand(),

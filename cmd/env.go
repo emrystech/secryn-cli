@@ -22,23 +22,9 @@ func (a *App) newEnvCommand() *cobra.Command {
 				return err
 			}
 
-			secrets, err := cli.ListSecrets(a.context(), a.runtimeCfg.VaultID)
+			values, err := a.loadSecretValues(a.context(), cli, nil)
 			if err != nil {
-				return mapAPIError(err)
-			}
-
-			values := make(map[string]string, len(secrets))
-			for _, item := range secrets {
-				if item.Value != "" {
-					values[item.Name] = item.Value
-					continue
-				}
-
-				secret, err := cli.GetSecret(a.context(), a.runtimeCfg.VaultID, item.Name)
-				if err != nil {
-					return mapAPIError(err)
-				}
-				values[secret.Name] = secret.Value
+				return err
 			}
 
 			if a.flags.JSON {
